@@ -437,6 +437,17 @@
     </div>
     <div class="kortti">
       <details>
+        <summary>Omat GPX-pisteet (vain tässä puhelimessa)</summary>
+        <p class="pieni">Reittipisteet .gpx-tiedostosta (Lowrance, Garmin ym.). Kartalla tasolla Havainnot vinoneliönä nimen kanssa,
+          varo- ja vaarasymbolit (esim. Danger) tai nimi, jossa on "varo" tai "vaara", punaisina. Napautus 300 m:n sisältä näyttää nimen ja kuvauksen.
+          Eivät mene GitHubiin; venepuhelimen klooni ottaa ne mukaan. Sama piste ei tule kahdesti; jäljet eivät tule mukaan.</p>
+        <div class="napit"><button class="sininen" id="gpxTuo">Tuo .gpx</button><button id="gpxPoista">Poista kaikki</button></div>
+        <input type="file" id="gpxTiedosto" multiple hidden>
+        <div class="pieni" id="gpxTila"></div>
+      </details>
+    </div>
+    <div class="kortti">
+      <details>
         <summary>Oma reittijälki 24 h (vain tässä puhelimessa)</summary>
         <p class="pieni">Kartalla punainen viiva, joka haalenee vuorokaudessa (taso Jälki). Piste tallentuu, kun olet liikkunut
           15 m ja GPS-tarkkuus on 20 m tai parempi. Selain saa GPS:n vain sivun ollessa auki ja näytön päällä:
@@ -566,7 +577,7 @@
 <script src="avoindata.js?v=2"></script>
 <script src="fmi.js?v=16"></script>
 <script src="nopeus.js?v=20"></script>
-<script src="kartta.js?v=41"></script>
+<script src="kartta.js?v=42"></script>
 <script src="sillat.js?v=2"></script>
 <script src="silakka.js?v=8"></script>
 <script src="ikaluokat.js?v=5"></script>
@@ -1708,7 +1719,25 @@ function havaintoTeksti(lat, lon) {
 }
 /** Saalispisteet tallennetaan vain tähän puhelimeen (localStorage), ei GitHubiin: varasto ja sivu ovat julkisia. */
 function lueSaaliit() { const l = lue('mlt_saaliit'); return Array.isArray(l) ? l : []; }
-function kaikkiHavainnot() { return (window.HAVAINNOT || []).concat(lueSaaliit(), window.Saalis ? Saalis.havainnot(Saalis.lue(localStorage)) : []); }   // v72: Kala kiinni -kirjaukset
+function kaikkiHavainnot() { return (window.HAVAINNOT || []).concat(lueSaaliit(), window.Saalis ? Saalis.havainnot(Saalis.lue(localStorage)) : [], gpxHavainnot()); }   // v72: Kala kiinni -kirjaukset
+/* v47 (30.12.2026): omat GPX-pisteet (localStorage mlt_gpx, vain tässä puhelimessa; klooni ottaa mukaan). Hannu: "Lisätään gpx tuonnit";
+   "Ei tuoda .gpx pisteitä tuon itse sitten mitä tuon" – sovelluksessa ei ole valmiita pisteitä. Tiedostovalinnassa ei accept-rajausta:
+   Android harmaannuttaa .gpx:n, jonka tyyppiä se ei tunne. */
+function lueGpx() { const o = lue('mlt_gpx'); return o && o.v === 1 && Array.isArray(o.p) ? o.p.filter(p => p && isFinite(p.lat) && isFinite(p.lon)) : []; }
+function gpxHavainnot() { return lueGpx().map(p => ({ tyyppi: 'gpx', laji: p.vaara ? 'gpxvaara' : 'gpx', lat: p.lat, lon: p.lon, nimi: (p.vaara ? '⚠ ' : '') + (p.nimi || 'GPX'), teksti: p.kuvaus || '' })); }
+/** Tiedoston teksti XML-otsakkeen merkistöllä (Lowrance ja vanhat laitteet voivat kirjoittaa windows-1252:ta). */
+async function gpxLueTiedosto(f) {
+  const b = await f.arrayBuffer();
+  const alku = new TextDecoder('latin1').decode(new Uint8Array(b, 0, Math.min(300, b.byteLength)));
+  const m = /encoding\s*=\s*["']([\w.:-]+)["']/i.exec(alku);
+  let d; try { d = new TextDecoder(m ? m[1] : 'utf-8'); } catch (e) { d = new TextDecoder('utf-8'); }
+  return d.decode(b);
+}
+function gpxTilaPaivita(viesti) {
+  const n = lueGpx().length;
+  $('gpxTila').textContent = (viesti ? viesti + ' ' : '') + (n ? n + ' pistettä tallessa tässä puhelimessa.' : 'Ei GPX-pisteitä.');
+  if (kartta) { kartta.havainnot = kaikkiHavainnot(); kartta.piirra(); }
+}
 function piirraSaaliit() {
   const l = lueSaaliit();
   $('saalisTila').textContent = l.length ? `${l.length} pistettä tallessa tässä puhelimessa.` : 'Ei tallennettuja pisteitä.';
@@ -3067,6 +3096,32 @@ $('saalisTallenna').addEventListener('click', () => {
 $('saalisTyhjenna').addEventListener('click', () => { tallennaLS('mlt_saaliit', []); piirraSaaliit(); });
 $('kloonaa').addEventListener('click', () => { jaaKlooni(); });
 $('lueKlooni').addEventListener('click', () => $('klooniTiedosto').click());
+$('gpxTuo').addEventListener('click', () => $('gpxTiedosto').click());   // v47
+$('gpxTiedosto').addEventListener('change', async e => {
+  const viestit = [];
+  for (const f of Array.from(e.target.files || [])) {
+    try {
+      const L = KarttaMalli.gpxPisteet(await gpxLueTiedosto(f)), vanhat = lueGpx(), on = new Set(vanhat.map(p => KarttaMalli.gpxAvain(p.lat, p.lon, p.nimi)));
+      let n = 0, id = Date.now();
+      for (const g of L) {
+        const nimi = (g.nimi || 'GPX-piste').slice(0, 60), k = KarttaMalli.gpxAvain(g.lat, g.lon, nimi);
+        if (on.has(k)) continue;
+        on.add(k); vanhat.push({ id: id++, lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6), nimi, kuvaus: g.kuvaus || '', sym: g.sym || '', vaara: KarttaMalli.gpxVaara(g.sym, g.nimi) }); n++;
+      }
+      if (n) tallennaLS('mlt_gpx', { v: 1, p: vanhat });
+      viestit.push(f.name + ': tuotu ' + n + ' pistettä' + (L.length > n ? ', ' + (L.length - n) + ' oli jo' : '') + (L.length ? '.' : ' (ei reittipisteitä).'));
+    } catch (err) { viestit.push(f.name + ': ' + err.message + '.'); }
+  }
+  e.target.value = '';
+  gpxTilaPaivita(viestit.join(' '));
+});
+$('gpxPoista').addEventListener('click', () => {
+  const n = lueGpx().length;
+  if (!n || !confirm('Poistetaanko kaikki ' + n + ' GPX-pistettä tästä puhelimesta?')) return;
+  try { localStorage.removeItem('mlt_gpx'); } catch (err) {}
+  gpxTilaPaivita('Poistettu.');
+});
+gpxTilaPaivita();
 $('klooniTiedosto').addEventListener('change', async e => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
   $('klooniTila').textContent = lueKlooni(await f.text()); e.target.value = '';

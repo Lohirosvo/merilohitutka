@@ -417,7 +417,7 @@
   }
   /** Tuulen väri: Hannun paluuraja 10 m/s punaisena. */
   /** Omat havainnot (havainnot.js ja puhelimeen tallennetut saaliit): värit lajin mukaan. */
-  const HAVAINTOVARIT = { lammin: '255,122,69', kylma: '77,163,255', muu: '190,150,255', saalis: '255,77,109' };
+  const HAVAINTOVARIT = { lammin: '255,122,69', kylma: '77,163,255', muu: '190,150,255', saalis: '255,77,109', gpx: '143,233,255', gpxvaara: '255,82,82' };   // v47: gpx
   const SILTAVARIT = { mahtuu: '#5be37d', ei: '#ff5252', tuntematon: '#c3cedd' };   // v35
   function havaintoVari(laji) { return HAVAINTOVARIT[laji] || HAVAINTOVARIT.muu; }
   const KM_LAT = 110.574;
@@ -459,6 +459,9 @@
         else if (h.reuna && ellipsiArvo(lat, lon, h.reuna.lat, h.reuna.lon) <= 1) tulos.push({ h, reunalla: true });
       } else if (h.tyyppi === 'kaista') {
         if (lat >= h.lat[0] && lat <= h.lat[1] && lon >= h.lon[0] && lon <= h.lon[1]) tulos.push({ h });
+      } else if (h.tyyppi === 'gpx') {   // v47: oma GPX-piste, napautus 300 m:n sisältä
+        const km = Math.hypot((h.lon - lon) * kmLon(lat), (h.lat - lat) * KM_LAT);
+        if (km <= 0.3) tulos.push({ h, km });
       } else if (isFinite(h.lat) && isFinite(h.lon)) {
         const km = Math.hypot((h.lon - lon) * kmLon(lat), (h.lat - lat) * KM_LAT);
         if (km <= (h.tyyppi === 'saalis' ? 0.8 : Math.max(h.sade_km || 0, 1.5))) tulos.push({ h, km });
@@ -1894,7 +1897,8 @@
         ['kardinaali', '#e9f1f7', MY], ['kummeli', '#e9f1f7', MW]].concat(this.viat.length ? [['vika', '#e9f1f7', '#e63946']] : [], [['napauta: tiedot', '#c3cedd']]));
       if (this.tasot.havainnot && this.havainnot.length) rivit.push([['Omat', 'rgb(' + havaintoVari('muu') + ')'],
         ['lämpöraja', '#e9f1f7', 'rgba(' + havaintoVari('muu') + ',0.8)'], ['lämmin', '#e9f1f7', 'rgb(' + havaintoVari('lammin') + ')'],
-        ['kylmä', '#e9f1f7', 'rgb(' + havaintoVari('kylma') + ')'], ['saalis', '#e9f1f7', 'rgb(' + havaintoVari('saalis') + ')']]);
+        ['kylmä', '#e9f1f7', 'rgb(' + havaintoVari('kylma') + ')'], ['saalis', '#e9f1f7', 'rgb(' + havaintoVari('saalis') + ')']]
+        .concat(this.havainnot.some(h => h.tyyppi === 'gpx') ? [['GPX', '#e9f1f7', 'rgb(' + havaintoVari('gpx') + ')'], ['varo', '#e9f1f7', 'rgb(' + havaintoVari('gpxvaara') + ')']] : []));   // v47
       if (this.tasot.matalikot && this.matalikot.length) rivit.push([['Matalikko (käyristä) ▲matalin', '#ffe0a0'], ['huippu ' + this.matalikkoVali + ' m', '#e9f1f7', 'rgba(255,196,90,0.85)'],
         ['muu nousu', '#e9f1f7', 'rgba(255,196,90,0.4)']]);
       if (this.tasot.ais) {
@@ -1944,12 +1948,52 @@
     }
   }
 
+  // ---- v47 (30.12.2026, Hannu: "Lisätään gpx tuonnit"; "tuon itse sitten mitä tuon"): omat GPX-pisteet
+  /** GPX-tiedoston reittipisteet (wpt ja rtept) -> [{ lat, lon, nimi, kuvaus, sym, aika }]. Ilman DOMParseria, jotta sama
+   *  koodi toimii myös testeissä (Node). Jäljet (trkpt) ohitetaan: ne ovat jälkiä, eivät pisteitä. Laitteiden omat
+   *  lisäkentät (extensions) ohitetaan. Heittää virheen, jos teksti ei ole GPX:ää. */
+  function gpxPisteet(teksti) {
+    const s = String(teksti == null ? '' : teksti).replace(/^\uFEFF/, '');
+    if (!/<(?:[\w-]+:)?gpx[\s>]/i.test(s)) throw new Error('tiedosto ei ole GPX');
+    const dek = t => t.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
+      const l = e.toLowerCase();
+      if (l[0] !== '#') return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[l];
+      const n = l[1] === 'x' ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10);
+      return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+    });
+    const kentta = (sisus, nimi) => {
+      const m = new RegExp('<(?:[\\w-]+:)?' + nimi + '(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?' + nimi + '\\s*>', 'i').exec(sisus);
+      if (!m) return '';
+      const c = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(m[1]);
+      return (c ? c[1] : dek(m[1].replace(/<[^>]*>/g, ''))).replace(/\s+/g, ' ').trim();
+    };
+    const attr = (a, n) => {
+      const m = new RegExp('(?:^|\\s)' + n + '\\s*=\\s*["\']\\s*([-+]?[0-9]*\\.?[0-9]+(?:[eE][-+]?\\d+)?)\\s*["\']').exec(a);
+      return m ? parseFloat(m[1]) : NaN;
+    };
+    const out = [], re = /<(?:[\w-]+:)?(wpt|rtept)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w-]+:)?\1\s*>)/gi;
+    let m;
+    while ((m = re.exec(s))) {
+      const lat = attr(m[2], 'lat'), lon = attr(m[2], 'lon');
+      if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) continue;
+      const sisus = (m[3] || '').replace(/<(?:[\w-]+:)?extensions\b[\s\S]*?<\/(?:[\w-]+:)?extensions\s*>/gi, '');
+      const aika = Date.parse(kentta(sisus, 'time'));
+      out.push({ lat, lon, nimi: kentta(sisus, 'name').slice(0, 60), kuvaus: (kentta(sisus, 'desc') || kentta(sisus, 'cmt')).slice(0, 1500),
+        sym: kentta(sisus, 'sym').slice(0, 40), aika: isFinite(aika) ? aika : null });
+    }
+    return out;
+  }
+  /** Sama piste = sama paikka 5 desimaalilla (~1 m) ja sama nimi. */
+  function gpxAvain(lat, lon, nimi) { return (+lat).toFixed(5) + ',' + (+lon).toFixed(5) + '|' + String(nimi || '').trim().toLowerCase(); }
+  /** Varopiste: symboli tai nimi kertoo vaarasta (Garmin/Lowrance Danger, Skull and Crossbones, Hazard, Wreck…, suomeksi vaara/varo/hylky). */
+  function gpxVaara(sym, nimi) { return /danger|skull|hazard|warning|caution|wreck|obstruction|vaara|varo|hylky/i.test((sym || '') + ' ' + (nimi || '')); }
+
   const KarttaMalli = { lonX, latY, xLon, yLat, kayra, tasot, arvovali, lahinIndeksi, lahinArvo, lahinAika, virta, akseliArvo,
                         kerros, lohiLuokka, lohiMarginaali, lohiPehmeys, profiiliPisteessa, puraSyvyys, lahinKayra, puraVaylat, lahinVayla, tuuliVari, merkkiTyyli, merkkiKuvaus, MERKKI_LAJI,
                         havainnotPisteessa, havaintoTiedot, havaintoVari, etaisyysViivaan, jasennaSaaliit, aaltoLuokka, aallonPituus, aaltoJyrkkyys, onJyrkka,
                         jalkiOsat, jalkiAlfa, lahinJalki, ketjuta, matalikot, matalikkoPisteessa, renkaanSisalla, pohjaKayrista, kayratTasoittain, pohjaArvio,
                         ALAMITTA, puraRajat, rajaRuutu, etaisyysViivoihin, rajaTila, alamittaViivat, alamitta, lohisaanto, LOHISAANNOT_VUOSI,
-                        VESIVARI, puraVesialueet, vesialueTila };
+                        VESIVARI, puraVesialueet, vesialueTila, gpxPisteet, gpxAvain, gpxVaara };
   if (typeof module !== 'undefined' && module.exports) module.exports = KarttaMalli;
   else { root.KarttaMalli = KarttaMalli; root.Kartta = Kartta; }
 })(typeof window !== 'undefined' ? window : this);
