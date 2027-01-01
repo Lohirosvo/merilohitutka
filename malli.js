@@ -26,6 +26,8 @@
     alakanttiEro: 2,       // m/s: asema mittaa näin paljon ennustetta enemmän -> keltainen
     nakyvyysRaja: 1000,    // m: Tankarin näkyvyys alle tämän -> keltainen
     havaintoVanhaMin: 60,  // havaintoa vanhempi kuin tämä ei ratkaise tilaa
+    ennusteVanhaH: 6,      // v73: ennuste haettu yli näin monta tuntia sitten -> ei vihreää (arvio, säädettävä)
+    sijaintiVanhaMin: 30,  // v73: GPS-paikka tätä vanhempi -> ei vihreää (arvio, säädettävä)
     alueSadeKm: 50,        // kauempana kohteesta (esim. kotona) paluuikkunaa ei lasketa
     // v25 (Hannu 15.11.2026): paluu Köpmanholmeniin turvallisen veden pisteen kautta ("Ennallaan köpmanholmen mutta pisteen
     // kautta"; "Jos kova keli 15 m/s turvallisempi. Muuten 1."): normaalisti ensimmäinen piste (Luoto), kovalla kelillä
@@ -37,6 +39,41 @@
   };
 
   function rad(d) { return d * Math.PI / 180; }
+
+  /* v73 (1.1.2027): tyhjä tai kelvoton asetus ei saa poistaa hälytystä. Vertailu puuttuvaan rajaan on aina epätosi, joten
+     tyhjäksi jätetty tuuliraja näytti vihreää 18 m/s:ssa. Kelvoton arvo korvataan oletuksella. */
+  const NOLLAA_SUUREMMAT = ['rajaKeskituuli', 'rajaPuuska', 'nopeusNouseva', 'nopeusKova', 'nopeusTyyni', 'reittikerroin',
+    'havaintoVanhaMin', 'alueSadeKm', 'ennusteVanhaH', 'sijaintiVanhaMin', 'kovaKeli'];
+  const LUVUT = ['marginaaliMin', 'tuuliEnnakkoMin', 'esivaroitusMin', 'alakanttiEro', 'nakyvyysRaja'];
+  const onLuku = v => typeof v === 'number' && isFinite(v);
+  function kelpaako(k, v) { return NOLLAA_SUUREMMAT.includes(k) ? onLuku(v) && v > 0 : onLuku(v); }
+  function kelpoAsetukset(asetukset) {
+    const a = Object.assign({}, OLETUKSET, asetukset || {});
+    for (const k of NOLLAA_SUUREMMAT.concat(LUVUT)) if (!kelpaako(k, a[k])) a[k] = OLETUKSET[k];
+    if (!onLuku(a.kohdeLat) || !onLuku(a.kohdeLon)) { a.kohdeLat = OLETUKSET.kohdeLat; a.kohdeLon = OLETUKSET.kohdeLon; }
+    return a;
+  }
+
+  /** "35 min", "3 h", "2 vrk": tiedon ikä. */
+  function ikaTeksti(minuutit) {
+    const m = Math.max(0, Math.round(minuutit));
+    return m < 90 ? m + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' vrk';
+  }
+  function kello(d) { return String(d.getHours()).padStart(2, '0') + '.' + String(d.getMinutes()).padStart(2, '0'); }
+
+  /* v73: riittääkö ennuste vihreään? Palauttaa puutteet tekstinä. haettu = haun hetki (ms tai Date); undefined = ei tarkisteta,
+     null = hetki ei tiedossa. tarveMin = miten pitkälle ennusteen pitää ulottua. */
+  function ennusteenPuutteet(ennuste, haettu, nyt, a, tarveMin) {
+    if (!ennuste.length) return ['Ennustetta ei ole: tuulen nousu ei näy etukäteen'];
+    const p = [], loppu = ennuste[ennuste.length - 1].t;
+    if (haettu === null) p.push('Ennusteen hakuaika ei ole tiedossa');
+    else if (haettu !== undefined) {
+      const ika = (nyt - haettu) / 60000;
+      if (ika > a.ennusteVanhaH * 60) p.push('Ennuste haettu ' + ikaTeksti(ika) + ' sitten: uudempaa ei ole saatu');
+    }
+    if ((loppu - nyt) / 60000 < tarveMin) p.push(loppu > nyt ? 'Ennuste loppuu jo klo ' + kello(loppu) : 'Ennuste on loppunut klo ' + kello(loppu));
+    return p;
+  }
 
   /** Isoympyräetäisyys km (haversine, R = 6371 km). */
   function etaisyysKm(lat1, lon1, lat2, lon2) {
@@ -114,10 +151,13 @@
 
   /**
    * Paluuikkunan arvio.
-   * syote: { nyt: Date, sijainti: {lat, lon}|null, asetukset, havainnot: [{nimi, aika: Date, ws, wg, vis}], ennuste: [{t, ws, wg}] }
+   * syote: { nyt: Date, sijainti: {lat, lon}|null, asetukset, havainnot: [{nimi, aika: Date, ws, wg, vis}], ennuste: [{t, ws, wg}],
+   *          v73: ennusteHaettu (ms|null), sijaintiAika (ms|null); pois jätettynä ikää ei tarkisteta }
+   * v73: vihreä vain, kun ennuste on tuore ja ulottuu riittävän pitkälle ja GPS-paikka on tuore. Muuten keltainen ja
+   * tulos.vajaa = true (keltainen vain puuttuvan tai vanhan tiedon takia, ei tuulen).
    */
   function arvioi(syote) {
-    const a = Object.assign({}, OLETUKSET, syote.asetukset || {});
+    const a = kelpoAsetukset(syote.asetukset);
     const nyt = syote.nyt;
     const tulos = {
       tila: 'tuntematon', // vihrea | keltainen | punainen | tuntematon
@@ -126,10 +166,11 @@
       paluu: { nouseva: NaN, kova: NaN, tyyni: NaN },
       ylitys: null, ylitysSyy: null,
       lahtoViimeistaan: null, minuuttiaLahtoon: NaN,
-      kaukana: false
+      kaukana: false, vajaa: false, sijaintiIkaMin: NaN
     };
     let taso = 0; // 0 vihreä, 1 keltainen, 2 punainen
     const nosta = (t, syy) => { taso = Math.max(taso, t); tulos.syyt.push(syy); };
+    const puutteet = [];   // v73
 
     // 1. Matka ja paluuajat
     if (syote.sijainti && isFinite(syote.sijainti.lat)) {
@@ -150,6 +191,14 @@
       if (tulos.matkaSuoraKm > a.alueSadeKm) {
         tulos.kaukana = true;
         tulos.syyt.push('Olet ' + Math.round(tulos.matkaSuoraKm) + ' km päässä kohteesta: paluuikkunaa ei lasketa');
+      }
+      // v73: katkennut GPS näytti vanhan paikan ja paluuajan kuin ne olisivat tuoreita
+      if (syote.sijaintiAika === null) puutteet.push('GPS-paikka on tallennettu aiemmin: paluuaika on vanhasta paikasta');
+      else if (syote.sijaintiAika !== undefined) {
+        tulos.sijaintiIkaMin = (nyt - syote.sijaintiAika) / 60000;
+        const teksti = 'GPS-paikka on ' + ikaTeksti(tulos.sijaintiIkaMin) + ' vanha: paluuaika on vanhasta paikasta';
+        if (tulos.sijaintiIkaMin > a.sijaintiVanhaMin) puutteet.push(teksti);
+        else if (tulos.sijaintiIkaMin > 5) tulos.syyt.push(teksti);
       }
     }
 
@@ -195,15 +244,18 @@
         if (tulos.minuuttiaLahtoon <= 0) nosta(2, 'Ennusteen mukaan ' + syy + ' ylittyy ennen kuin ehdit perille');
         else if (tulos.minuuttiaLahtoon <= a.esivaroitusMin) nosta(1, 'Viimeiseen lähtöhetkeen alle ' + a.esivaroitusMin + ' min');
       }
-    } else {
-      tulos.syyt.push('Ennustetta ei saatu');
     }
+    // v73: ennusteen pitää kattaa paluumatka + tunti, vähintään 3 h
+    puutteet.unshift(...ennusteenPuutteet(ennuste, syote.ennusteHaettu, nyt, a, Math.max(180, (tulos.paluu.nouseva || 0) + 60)));
+    if (!tuoreet.length && !(syote.havainnot || []).some(h => h && h.aika)) tulos.syyt.push('Asemien havaintoja ei ole: tila perustuu ennusteeseen');
 
     const tiedossa = ennuste.length || tuoreet.length;
     if (tiedossa && !syote.sijainti) {
       if (tulos.ylitys) taso = Math.max(taso, 1); // ylitys tulossa, lähtöaikaa ei voi laskea
       tulos.syyt.push('Ei GPS-sijaintia: paluuaikaa ei voi laskea');
     }
+    if (tiedossa && puutteet.length && taso === 0) { taso = 1; tulos.vajaa = true; }
+    tulos.syyt = puutteet.concat(tulos.syyt);
     tulos.tila = !tiedossa ? 'tuntematon' : ['vihrea', 'keltainen', 'punainen'][taso];
     if (tulos.kaukana) tulos.tila = 'kaukana'; // yli alueen säteen: ei hälytyksiä, syyt näytetään tietona
     return tulos;
@@ -224,12 +276,12 @@
    * Tuulihälytys alueille, joilla ei ole paluuikkunaa (v13: Vaasa, Norrskär, Kaskinen–Kristiinankaupunki).
    * Sama tuuliraja kuin Luodolla. Punainen: aseman tuore havainto tai ennuste nyt ylittää rajan.
    * Keltainen: ennusteen mukaan raja ylittyy ennakkoajan sisällä, ennuste alakanttiin tai sumu (näkyvyys).
-   * syote: { nyt, asetukset, havainnot, ennuste } (sama muoto kuin arvioi). Palauttaa { tila, syyt, ylitys, ylitysSyy }.
+   * syote: { nyt, asetukset, havainnot, ennuste, ennusteHaettu } (sama muoto kuin arvioi). Palauttaa { tila, syyt, ylitys, ylitysSyy, vajaa }.
    */
   function tuulihalytys(syote) {
-    const a = Object.assign({}, OLETUKSET, syote.asetukset || {});
-    const nyt = syote.nyt, ennakko = isFinite(a.tuuliEnnakkoMin) ? a.tuuliEnnakkoMin : 60;
-    const tulos = { tila: 'tuntematon', syyt: [], ylitys: null, ylitysSyy: null };
+    const a = kelpoAsetukset(syote.asetukset);
+    const nyt = syote.nyt, ennakko = a.tuuliEnnakkoMin;
+    const tulos = { tila: 'tuntematon', syyt: [], ylitys: null, ylitysSyy: null, vajaa: false };
     let taso = 0;
     const nosta = (t, syy) => { taso = Math.max(taso, t); tulos.syyt.push(syy); };
     const tuoreet = (syote.havainnot || []).filter(h => h && h.aika && (nyt - h.aika) / 60000 <= a.havaintoVanhaMin);
@@ -256,10 +308,12 @@
         if (min <= 0) nosta(2, 'Ennusteen mukaan ' + syy + ' ylittyy nyt');
         else if (min <= ennakko) nosta(1, 'Ennusteen mukaan ' + syy + ' ylittyy ' + Math.round(min) + ' min kuluttua');
       }
-    } else {
-      tulos.syyt.push('Ennustetta ei saatu');
     }
-    tulos.tila = !(ennuste.length || tuoreet.length) ? 'tuntematon' : ['vihrea', 'keltainen', 'punainen'][taso];
+    const tiedossa = ennuste.length || tuoreet.length;
+    const puutteet = ennusteenPuutteet(ennuste, syote.ennusteHaettu, nyt, a, Math.max(180, ennakko));   // v73
+    if (tiedossa && puutteet.length && taso === 0) { taso = 1; tulos.vajaa = true; }
+    tulos.syyt = puutteet.concat(tulos.syyt);
+    tulos.tila = !tiedossa ? 'tuntematon' : ['vihrea', 'keltainen', 'punainen'][taso];
     return tulos;
   }
 
@@ -277,13 +331,13 @@
   /** Paluukohteet asetuksista: [{ nimi, lat, lon }]; toinen vain, jos sillä on nimi ja koordinaatit. */
   function paluukohteet(a) {
     const k = [{ nimi: a.kohdeNimi, lat: a.kohdeLat, lon: a.kohdeLon }];
-    if (a.kohde2Nimi && String(a.kohde2Nimi).trim() && isFinite(a.kohde2Lat) && isFinite(a.kohde2Lon))
+    if (a.kohde2Nimi && String(a.kohde2Nimi).trim() && onLuku(a.kohde2Lat) && onLuku(a.kohde2Lon))
       k.push({ nimi: String(a.kohde2Nimi).trim(), lat: a.kohde2Lat, lon: a.kohde2Lon });
     return k;
   }
   /** Asetukset, joissa kohde = sijaintia lähin paluukohde (v23). Ilman sijaintia ensimmäinen kohde. */
   function lahinKohde(a, sijainti) {
-    const k = paluukohteet(Object.assign({}, OLETUKSET, a || {}));
+    const k = paluukohteet(kelpoAsetukset(a));
     let paras = k[0];
     if (sijainti && isFinite(sijainti.lat) && isFinite(sijainti.lon))
       for (const x of k) if (etaisyysKm(sijainti.lat, sijainti.lon, x.lat, x.lon) < etaisyysKm(sijainti.lat, sijainti.lon, paras.lat, paras.lon)) paras = x;
@@ -333,7 +387,7 @@
   }
 
   const Malli = { OLETUKSET, etaisyysKm, aikaMin, ylitysHetki, arvoHetkella, yhdistaEnnusteet, arvioi, tuulihalytys, alueSijainnille,
-                  paluukohteet, lahinKohde, illatiivi, lampoYlitys, kovaKeli };
+                  paluukohteet, lahinKohde, illatiivi, lampoYlitys, kovaKeli, kelpoAsetukset, kelpaako, ikaTeksti };
   if (typeof module !== 'undefined' && module.exports) module.exports = Malli;
   else root.Malli = Malli;
 })(typeof window !== 'undefined' ? window : this);

@@ -62,13 +62,27 @@
     return Array.from(map.values()).sort((a, b) => a.t - b.t);
   }
 
+  /* v73 (1.1.2027): haulla on aikaraja (myös vastauksen luku). Ilman sitä merellä jumittunut yhteys jätti haun auki, ja
+     sovellus odotti sitä hakematta uutta säätä, vaikka verkko oli jo palannut. */
+  const AIKARAJA_MS = 20000;
+  async function haeTeksti(url) {
+    const c = typeof AbortController === 'function' ? new AbortController() : null;
+    const ajastin = c ? setTimeout(() => c.abort(), AIKARAJA_MS) : 0;
+    try {
+      const r = await fetch(url, c ? { signal: c.signal } : undefined);
+      return { ok: r.ok, status: r.status, teksti: await r.text() };
+    } catch (e) {
+      if (e && e.name === 'AbortError') { const v = new Error('ei vastausta ' + AIKARAJA_MS / 1000 + ' sekunnissa'); v.aikaraja = true; throw v; }
+      throw e;
+    } finally { clearTimeout(ajastin); }
+  }
+
   async function hae(params, osoite) {
     const url = (osoite || WFS) + '?' + new URLSearchParams(Object.assign({
       service: 'WFS', version: '2.0.0', request: 'getFeature'
     }, params)).toString();
-    const vastaus = await fetch(url);
-    const teksti = await vastaus.text();
-    if (!vastaus.ok && !/ExceptionReport/.test(teksti)) throw new Error('FMI HTTP ' + vastaus.status);
+    const { ok, status, teksti } = await haeTeksti(url);
+    if (!ok && !/ExceptionReport/.test(teksti)) throw new Error('FMI HTTP ' + status);
     return jasennaSimple(teksti);
   }
 
@@ -174,6 +188,7 @@
         if (!varalla) varalla = { lahde: k.nimi, puuska: false, rivit: sarja };
       } catch (e) {
         virheet.push(k.nimi + (k.puuska ? '/' + k.puuska : '') + ': ' + e.message);
+        if (e.aikaraja) break;   // v73: yhteys ei vastaa, muut kyselyt jumittuisivat samoin
       }
     }
     if (varalla) return varalla;
@@ -222,8 +237,7 @@
     if (rivit.some(r => isFinite(r.arvo)) || typeof root.Avoin === 'undefined' && typeof require === 'undefined') return rivit;
     const A = typeof root.Avoin !== 'undefined' ? root.Avoin : require('./avoindata.js');
     const url = WFS + '?' + new URLSearchParams(Object.assign({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::wave::timevaluepair' }, p)).toString();
-    const v = await fetch(url);
-    const teksti = await v.text();
+    const v = await haeTeksti(url), teksti = v.teksti;
     if (!v.ok && !/ExceptionReport/.test(teksti)) throw new Error('FMI HTTP ' + v.status);
     if (/ExceptionReport/.test(teksti)) {   // molemmat kyselyt hylätty → virhe näkyviin (ei "ei poijuja")
       const viesti = (tagi(teksti, 'ExceptionText') || 'tuntematon virhe').replace(/\s+/g, ' ').slice(0, 160);

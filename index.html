@@ -219,7 +219,7 @@
     <div class="kalarivi-tila" id="kalaTila" hidden></div>
 
     <div class="kortti" id="vPaluu">
-      <h2>Paluu</h2>
+      <h2 id="vPaluuOtsikko">Paluu</h2>
       <div class="rivi"><span id="vLblNouseva">Nouseva tuuli</span><span id="vNouseva">–</span></div>
       <div class="rivi"><span id="vLblKova">Kova keli</span><span id="vKova">–</span></div>
     </div>
@@ -478,6 +478,7 @@
           <button class="sininen" id="tallenna">Tallenna</button>
           <button id="palauta">Oletukset</button>
         </div>
+        <div class="pieni" id="asetusTila"></div>
       </details>
     </div>
     <div class="kortti">
@@ -573,18 +574,18 @@
 
 <script src="alueet.js?v=34"></script>
 <script src="havainnot.js?v=15"></script>
-<script src="malli.js?v=25"></script>
+<script src="malli.js?v=26"></script>
 <script src="avoindata.js?v=2"></script>
-<script src="fmi.js?v=16"></script>
+<script src="fmi.js?v=17"></script>
 <script src="nopeus.js?v=20"></script>
-<script src="kartta.js?v=42"></script>
+<script src="kartta.js?v=43"></script>
 <script src="sillat.js?v=2"></script>
 <script src="silakka.js?v=8"></script>
 <script src="ikaluokat.js?v=5"></script>
 <script src="reitti.js?v=9"></script>
 <script src="ais.js?v=23"></script>
 <script src="vesialue.js?v=1"></script>
-<script src="saalis.js?v=1"></script>
+<script src="saalis.js?v=2"></script>
 <script>
 'use strict';
 // ---------- Apufunktiot ----------
@@ -604,6 +605,8 @@ const KENTAT = [
   ['marginaaliMin', 'Marginaali (min)'], ['esivaroitusMin', 'Esivaroitus (min)'],
   ['alakanttiEro', 'Ennuste alakanttiin, ero (m/s)'], ['nakyvyysRaja', 'Näkyvyysraja (m)'],
   ['tuuliEnnakkoMin', 'Tuulihälytyksen ennakko, muut alueet (min)'],
+  ['ennusteVanhaH', 'Ennuste vanha, ei vihreää: haettu yli (h) sitten'],   // v73
+  ['sijaintiVanhaMin', 'GPS-paikka vanha, ei vihreää: yli (min)'],
   ['alueSadeKm', 'Luoto: kalastusalue, säde kohteesta (km)'],
   ['kohdeNimi', 'Luoto: paluukohde', 'teksti'], ['kohdeLat', 'Kohde lat'], ['kohdeLon', 'Kohde lon'],
   ['kohde2Nimi', 'Luoto: paluukohde 2 (tyhjä = ei käytössä)', 'teksti'], ['kohde2Lat', 'Kohde 2 lat'], ['kohde2Lon', 'Kohde 2 lon'],
@@ -645,8 +648,11 @@ const tallennetut = lue('mlt_asetukset') || {};
 if (typeof tallennetut.asema1 === 'string' && tallennetut.asema1.startsWith('Pietarsaari Kallan')) tallennetut.asema1 = Malli.OLETUKSET.asemat[0];
 if (tallennetut.asema2 === 'Kokkola Tankar') tallennetut.asema2 = Malli.OLETUKSET.asemat[1];
 let asetukset = Object.assign(oletukset(), tallennetut);
+// v73: aiemmin tyhjänä tallennettu lukukenttä (null) poisti hälytyksen → oletus takaisin
+{ const o = oletukset(); for (const k of KENTAT.filter(x => !x[2]).map(x => x[0]).concat('nopeusMin', 'nopeusMax')) if (!asetusKelpaa(k, asetukset[k])) asetukset[k] = o[k]; }
 asetukset.asemat = [asetukset.asema1, asetukset.asema2].filter(Boolean);
 
+function asetusKelpaa(k, v) { return Malli.kelpaako(k, v); }   // v73: luku, ja rajat, nopeudet ja kertoimet yli nollan
 function piirraAsetukset() {
   $('asetukset').innerHTML = KENTAT.map(([k, nimi, tyyppi]) =>
     `<label class="asetus">${nimi}<input id="as_${k}" class="${tyyppi ? 'leve' : ''}" ${tyyppi ? '' : 'inputmode="decimal"'} value="${asetukset[k]}"></label>`
@@ -655,13 +661,19 @@ function piirraAsetukset() {
   $('nopeusMax').value = luku(asetukset.nopeusMax);
   $('halytysSyvyys').value = asetukset.halytysSyvyys === '3m' ? '3m' : 'pinta';   // v28
 }
+/** v73: tyhjä tai kelvoton luku ei korvaa entistä arvoa. Palauttaa hylättyjen kenttien tekstit. */
 function lueAsetukset() {
-  for (const [k, , tyyppi] of KENTAT) {
+  const hylatyt = [];
+  for (const [k, nimi, tyyppi] of KENTAT) {
     const v = $('as_' + k).value.trim();
-    asetukset[k] = tyyppi ? v : parseFloat(v.replace(',', '.'));
+    if (tyyppi) { asetukset[k] = v; continue; }
+    const n = parseFloat(v.replace(',', '.'));
+    if (asetusKelpaa(k, n)) asetukset[k] = n;
+    else if (!(k.startsWith('kohde2') && !asetukset.kohde2Nimi)) hylatyt.push(`${nimi}: pidettiin ${String(asetukset[k]).replace('.', ',')}`);
   }
   asetukset.asemat = [asetukset.asema1, asetukset.asema2].filter(Boolean);
   tallennaLS('mlt_asetukset', asetukset);
+  return hylatyt;
 }
 function lueRajat() {
   const a = parseFloat($('nopeusMin').value.replace(',', '.')), b = parseFloat($('nopeusMax').value.replace(',', '.'));
@@ -673,6 +685,7 @@ function lueRajat() {
 
 // ---------- Tila ----------
 let sijainti = lue('mlt_sijainti');
+let sijaintiAika = sijainti && isFinite(sijainti.t) && sijainti.t > 0 ? sijainti.t : null;   // v73: GPS-paikan hetki (ms), null = ei tiedossa
 let sijaintiTarkkuus = null;
 let gpsPisteet = [];           // viimeiset 2 min
 // Oma reittijälki 24 h (v20): vain tämän puhelimen selaimessa, ei GitHubiin. Tallennus enintään 20 s välein ja kun sivu piiloutuu.
@@ -703,6 +716,7 @@ function jalkiTeksti(lat, lon) {
   return `oma jälki ${tanaan ? '' : 'eilen '}klo ${klo(new Date(ms))} (${min((Date.now() - ms) / 60000)} sitten), ${Math.round(l.m)} m`;
 }
 let havaintoData = [], ennusteData = [], ennusteLahde = '', virheet = [];   // alueelle dataAlue
+let ennusteHaettu = null;   // v73: milloin ennusteData saatiin verkosta (ms); ei muutu, kun haku epäonnistuu
 let edellinenTila = null;
 let uistelu = lue('mlt_uistelu'); // {alku: ms} kun käynnissä
 let halytysTila = null;
@@ -823,8 +837,9 @@ $('halytysSyvyys').addEventListener('change', e => { asetukset.halytysSyvyys = e
 
 // ---------- GPS ja nopeus ----------
 function piirraGps() {
-  const osat = [];
-  if (sijaintiTarkkuus != null) osat.push('±' + Math.round(sijaintiTarkkuus) + ' m');
+  const osat = [], ika = sijaintiAika ? (Date.now() - sijaintiAika) / 60000 : NaN;
+  if (ika > 1) osat.push(`<span style="color:#f2b33d">⚠ GPS ${Malli.ikaTeksti(ika)} vanha</span>`);   // v73
+  else if (sijaintiTarkkuus != null) osat.push('±' + Math.round(sijaintiTarkkuus) + ' m');
   else osat.push(sijainti ? 'GPS tallennettu' : 'GPS odotetaan');
   if (wakeLock) osat.push('☀<span class="pitka"> näyttö päällä</span>');
   $('gpsLisa').innerHTML = osat.join(' · ');
@@ -898,7 +913,8 @@ function kaynnistaGps() {
   let ensimmainen = true;
   navigator.geolocation.watchPosition(p => {
     const c = p.coords;
-    sijainti = { lat: c.latitude, lon: c.longitude };
+    sijaintiAika = Math.abs(p.timestamp - Date.now()) < 60000 ? p.timestamp : Date.now();   // v73; laitteen kello voi olla pielessä
+    sijainti = { lat: c.latitude, lon: c.longitude, t: sijaintiAika };
     sijaintiTarkkuus = c.accuracy;
     lisaaJalkeen({ t: p.timestamp || Date.now(), lat: c.latitude, lon: c.longitude, tarkkuus: c.accuracy });
     gpsPisteet.push({ t: p.timestamp || Date.now(), lat: c.latitude, lon: c.longitude, speed: c.speed, heading: c.heading });
@@ -920,25 +936,28 @@ function piirra() {
   piirraIkaluokat();   // v57
   piirraAvoin();   // v62
   const oma = dataAlue === al.tunnus, havainnot = oma ? havaintoData : [], ennuste = oma ? ennusteData : [];
+  // v73: "raja ei ylity" kertoo, mihin asti ja milloin haetusta ennusteesta
+  const viimRivi = ennuste.length ? ennuste[ennuste.length - 1].t : null, ennIka = ennusteHaettu ? (nyt - ennusteHaettu) / 60000 : NaN;
+  const eiYlity = viimRivi && viimRivi > nyt ? `Ennusteessa raja ei ylity (${pvm(viimRivi)} klo ${klo(viimRivi)} asti${ennIka > 30 ? `, haettu ${Malli.ikaTeksti(ennIka)} sitten` : ''})` : '';
   let t, otsikot, lahto;
   if (al.paluuikkuna) {
-    t = Malli.arvioi({ nyt, sijainti, asetukset: paluuAsetukset(), havainnot, ennuste });
+    t = Malli.arvioi({ nyt, sijainti, sijaintiAika, asetukset: paluuAsetukset(), havainnot, ennuste, ennusteHaettu });
     otsikot = { vihrea: 'Kalastus jatkuu', keltainen: 'Valmistaudu lähtöön', punainen: 'LÄHDE NYT', tuntematon: 'Ei tietoa', kaukana: 'Ei hälytyksiä' };
     lahto = t.kaukana ? `Yli ${asetukset.alueSadeKm} km paluukohteista – tiedot ilman hälytystä`
       : t.lahtoViimeistaan
         ? (t.minuuttiaLahtoon > 0 ? `Lähde viimeistään klo ${klo(t.lahtoViimeistaan)} (${min(t.minuuttiaLahtoon)})` : `Viimeinen lähtöhetki oli klo ${klo(t.lahtoViimeistaan)}`)
-        : (t.ylitys ? '' : (ennuste.length ? 'Raja ei ylity ennustejaksolla' : ''));
+        : (t.ylitys ? '' : eiYlity);
   } else {
     // Vaasa, Norrskär, Kaskinen–Kristiinankaupunki: tuulihälytys, ei paluuikkunaa (Hannu 10.11.2026)
-    const h = Malli.tuulihalytys({ nyt, asetukset, havainnot, ennuste }), kaukana = gpsAlue() !== al;
-    t = { tila: kaukana ? 'kaukana' : h.tila, syyt: h.syyt, ylitys: h.ylitys, ylitysSyy: h.ylitysSyy, kaukana, paluu: {} };
+    const h = Malli.tuulihalytys({ nyt, asetukset, havainnot, ennuste, ennusteHaettu }), kaukana = gpsAlue() !== al;
+    t = { tila: kaukana ? 'kaukana' : h.tila, syyt: h.syyt, ylitys: h.ylitys, ylitysSyy: h.ylitysSyy, vajaa: h.vajaa, kaukana, paluu: {} };
     otsikot = { vihrea: 'Tuuli alle rajan', keltainen: 'Tuuli nousemassa', punainen: 'TUULI YLI RAJAN', tuntematon: 'Ei tietoa', kaukana: 'Ei hälytyksiä' };
     lahto = kaukana ? `Et ole alueella ${al.nimi} – tiedot ilman hälytystä`
       : h.ylitys ? (h.ylitys <= nyt ? `Raja ylittynyt ennusteen mukaan (${h.ylitysSyy})` : `Raja ylittyy ${pvm(h.ylitys)} klo ${klo(h.ylitys)} (${h.ylitysSyy})`)
-      : (ennuste.length ? 'Raja ei ylity ennustejaksolla' : '');
+      : eiYlity;
   }
   $('tila').className = 'tila ' + t.tila;
-  $('tilaOtsikko').textContent = otsikot[t.tila];
+  $('tilaOtsikko').textContent = t.vajaa && t.tila === 'keltainen' ? 'Tieto vajaa – tarkista sää' : otsikot[t.tila];   // v73: keltainen vain tiedon puutteesta
   $('tilaLahto').textContent = lahto;
   $('tilaSyyt').innerHTML = t.syyt.concat(virheet).map(s => `<li>${s}</li>`).join('');
 
@@ -957,7 +976,10 @@ function piirra() {
   $('matka').textContent = !isFinite(t.matkaKm) ? '–' : t.kautta
     ? `${luku(t.matkaKm)} km: ${t.kautta.nimi}-pisteeseen ${luku(t.kautta.avoKm)} + sieltä ${luku(t.kautta.sisaKm)} × ${luku(asetukset.reittikerroin)}${t.kautta.kova ? ' (kova keli: lähin piste)' : ''}`
     : `${luku(t.matkaKm)} km (${luku(t.matkaSuoraKm)} × ${luku(asetukset.reittikerroin)})`;
-  $('gps').textContent = sijainti ? `${sijainti.lat.toFixed(4)}, ${sijainti.lon.toFixed(4)}` : 'ei sijaintia';
+  const gpsIka = sijaintiAika ? (nyt - sijaintiAika) / 60000 : NaN;   // v73
+  $('gps').textContent = sijainti ? `${sijainti.lat.toFixed(4)}, ${sijainti.lon.toFixed(4)}` + (gpsIka > 1 ? ` (${Malli.ikaTeksti(gpsIka)} vanha)` : !sijaintiAika ? ' (tallennettu, aika ei tiedossa)' : '') : 'ei sijaintia';
+  $('vPaluuOtsikko').textContent = 'Paluu' + (sijainti && !(gpsIka <= 5) ? ` · ⚠ paikka ${sijaintiAika ? Malli.ikaTeksti(gpsIka) + ' vanha' : 'vanha'}` : '');
+  piirraGps();
 
   $('ylitys').textContent = t.ylitys ? `${pvm(t.ylitys)} klo ${klo(t.ylitys)} (${t.ylitysSyy})` : (ennuste.length ? 'ei ennustejaksolla' : '–');
   $('ennusteLahde').textContent = ennusteLahde;
@@ -1001,13 +1023,17 @@ function piirra() {
 }
 
 // ---------- Haku ----------
-let haussa = false, uusiHaku = false;
+let haussa = false, uusiHaku = false, hakuNro = 0;
 async function paivita() {
   if (haussa) { uusiHaku = true; return; }
   haussa = true;
-  try { await haeKaikki(); } finally { haussa = false; if (uusiHaku) { uusiHaku = false; paivita(); } }
+  // v73: yksikään jumittunut haku ei saa estää seuraavia päivityksiä (FMI-hauilla on lisäksi oma 20 s aikaraja)
+  let ajastin = 0; const nro = ++hakuNro;
+  try { await Promise.race([haeKaikki(nro), new Promise(ok => { ajastin = setTimeout(ok, 90000); })]); }
+  catch (e) { console.warn('Päivitys:', e); } finally {
+    clearTimeout(ajastin); haussa = false; if (uusiHaku) { uusiHaku = false; paivita(); } }
 }
-async function haeKaikki() {
+async function haeKaikki(nro) {
   const nyt = new Date(), al = aktiivinenAlue();
   haettuAlue = al.tunnus;
   virheet = [];
@@ -1042,23 +1068,29 @@ async function haeKaikki() {
     catch (err) { a.ennWs = NaN; }
   }));
   if (aktiivinenAlue() !== al) return;   // alue vaihtui haun aikana: uusi haku on jo jonossa
-  if (dataAlue !== al.tunnus) { havaintoData = []; ennusteData = []; ennusteLahde = ''; dataAlue = al.tunnus; }
+  if (nro !== hakuNro) return;   // v73: aikarajan jälkeen valmistunut vanha haku ei korvaa uudempaa
+  if (dataAlue !== al.tunnus) { havaintoData = []; ennusteData = []; ennusteLahde = ''; ennusteHaettu = null; dataAlue = al.tunnus; }
   if (uudet.length) havaintoData = uudet;
   const ok = e.filter(Boolean);
   if (ok.length) {
     ennusteData = ok.map(x => x.rivit).reduce((a, b) => Malli.yhdistaEnnusteet(a, b));
+    ennusteHaettu = nyt.getTime();
     const mista = al.paluuikkuna ? (ok.length > 1 ? 'suurempi arvo kohteesta ja omasta sijainnista' : 'kohteen piste')
       : (ok.length > 1 ? 'suurin arvo asemien kohdista' + (omaMukana ? ' ja omasta sijainnista' : '') : 'yksi piste');
     ennusteLahde = 'Lähde: ' + ok[0].lahde + (ok[0].puuska ? '' : ' – puuskaa ei saatu') + ' · ' + mista;
   }
+  // v73: sää talteen ja näkyviin heti. Aika on ennusteen hakuhetki eikä yrityksen hetki: ennen epäonnistunut haku leimasi vanhan ennusteen tuoreeksi.
+  if (ok.length || uudet.length) tallennaLS('mlt_data', { aika: ennusteHaettu, alue: al.tunnus, havainnot: havaintoData, ennuste: ennusteData });
+  const vanhaEnn = ennusteHaettu ? `ennuste haettu ${new Date(ennusteHaettu).toDateString() === nyt.toDateString() ? '' : pvm(new Date(ennusteHaettu)) + ' '}klo ${klo(new Date(ennusteHaettu))}` : 'ennustetta ei ole';
+  $('paivitetty').textContent = ok.length && uudet.length ? ' päivitetty klo ' + klo(nyt) + (virheet.length ? ' (osa hauista epäonnistui)' : '')
+    : ok.length ? ` ennuste päivitetty klo ${klo(nyt)}, asemien havaintoja ei saatu` : ` EI PÄIVITTYNYT klo ${klo(nyt)}${uudet.length ? ' (vain asemien havainnot)' : ''} · ${vanhaEnn}`;
+  $('hakuvirheet').textContent = virheet.length ? 'Epäonnistui: ' + virheet.join(' · ') : '';   // mikä haku, ettei tarvitse arvata
+  piirra();
   await lataaMeri();
   lataaIkaluokat();   // v57: koko rannikon yhteinen tiedosto (huhtikuun lämpö), ei odoteta
   lataaAvoin(al, nyt);   // v62: varoitukset, poijut, vedenlämpö, turvalaiteviat (30 min välein), ei odoteta
   lataaSalamat(al, nyt);   // v63: salamat joka päivityksellä (10 min), ei odoteta
-  tallennaLS('mlt_data', { aika: nyt, alue: al.tunnus, havainnot: havaintoData, ennuste: ennusteData });
   paivitaOfflineTila();   // v26
-  $('paivitetty').textContent = ' päivitetty klo ' + klo(nyt) + (virheet.length ? ' (osa hauista epäonnistui)' : '');
-  $('hakuvirheet').textContent = virheet.length ? 'Epäonnistui: ' + virheet.join(' · ') : '';   // mikä haku, ettei tarvitse arvata
   piirra();
 }
 function palautaVanhaData() {
@@ -1067,7 +1099,9 @@ function palautaVanhaData() {
   dataAlue = d.alue || 'luoto';
   havaintoData = (d.havainnot || []).map(h => Object.assign(h, { aika: h.aika ? new Date(h.aika) : null }));
   ennusteData = (d.ennuste || []).map(r => Object.assign(r, { t: new Date(r.t) }));
-  ennusteLahde = 'Tallennettu data klo ' + klo(new Date(d.aika));
+  // v73: aika = ennusteen hakuhetki (ms). Ennen v73:a aika (teksti) saattoi olla epäonnistuneen haun hetki → ikä ei tiedossa
+  ennusteHaettu = typeof d.aika === 'number' && d.aika > 0 ? d.aika : null;
+  ennusteLahde = ennusteHaettu ? `Tallennettu ennuste, haettu ${pvm(new Date(ennusteHaettu))} klo ${klo(new Date(ennusteHaettu))}` : 'Tallennettu ennuste, hakuaika ei tiedossa';
 }
 
 // ---------- v62: avoin data (Hannu 21.11.2026 "1 3 6 tehdään") ----------
@@ -1297,8 +1331,7 @@ async function lataaMeri() {
   const al = valittuAlue, url = dataPolku(al) + 'meri.json';
   let uusi = null;
   try {
-    const r = await fetch(url, { cache: 'no-cache' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const r = await haeAikaraja(url);   // v73: aikaraja 20 s
     await tallennaVarastoon(url, r.clone());
     uusi = await r.json();
   } catch (e) {
@@ -1374,7 +1407,7 @@ function asetaLohirajat(jr, al) {
   if (L) L.textContent = 'Lohirajat: 4 mpk:n raja laskettu Traficomin perusviivasta (Liikenne- ja viestintävirasto Traficom, Aluevesien rajat, CC BY 4.0)'
     + (lohirajat ? `, haettu ${pvm(new Date(lohirajat.luotu))} ${new Date(lohirajat.luotu).getFullYear()}` : al.lohirajat ? ', tälle alueelle ei vielä laskettu' : '')
     + '. Ei virallinen raja, ei navigointiin. Alamitta 63°30′N: pohjoispuolella 50 cm, eteläpuolella 60 cm (pyyntimittataulukko 2025). '
-    + `Säännöt ${KarttaMalli.LOHISAANNOT_VUOSI} (SVK): 4 mpk:n sisäpuolella 1.5.–31.8. 2 lohta/vrk, muulloin ja ulkopuolella 1 rasvaeväleikattu/vrk. `
+    + `Säännöt ${KarttaMalli.LOHISAANNOT_VUOSI} (SVK): 4 mpk:n sisäpuolella 1.5.–31.8. 2 lohta/vrk, muulloin ja ulkopuolella 1 rasvaeväleikattu/vrk, ja lohen kalastus loppuu siltä päivältä. `
     + 'Ahvenanmaalla omat säännöt, ei viivaa. Virallinen tieto: kalastusrajoitus.fi.';
 }
 // v71: valtion yleinen vesialue (vesialueet.json, MML:n kiinteistörekisteri, tunnus kunta-894-…); vain alueille, joilla lohirajat.
@@ -2497,10 +2530,40 @@ function lueKlooni(teksti) {
   if (!k || k.sovellus !== 'merilohitutka' || !k.tiedot || typeof k.tiedot !== 'object') return 'Tiedosto ei ole Merilohitutkan klooni.';
   const avaimet = Object.keys(k.tiedot).filter(x => x.startsWith('mlt_') && !KLOONI_POIS.includes(x) && typeof k.tiedot[x] === 'string');
   if (!avaimet.length) return 'Kloonissa ei ole tietoja.';
-  if (!confirm(`Korvataanko tämän puhelimen asetukset ja omat tiedot kloonilla (${avaimet.length} kohdetta, tehty ${new Date(k.tehty).toLocaleString('fi-FI')})?`)) return 'Peruttu.';
-  for (const x of avaimet) localStorage.setItem(x, k.tiedot[x]);
-  setTimeout(() => location.reload(), 300);
-  return `Luettu ${avaimet.length} kohdetta. Sivu latautuu uudelleen.`;
+  if (!confirm(`Luetaanko klooni (${avaimet.length} kohdetta, tehty ${new Date(k.tehty).toLocaleString('fi-FI')})?\n\nSaaliit, reissut ja omat pisteet yhdistetään: tämän puhelimen kirjaukset säilyvät. Asetukset korvataan kloonin arvoilla.`)) return 'Peruttu.';
+  const yhdistetyt = [];
+  for (const x of avaimet) {
+    const y = yhdistaKlooni(x, k.tiedot[x]);
+    if (y) yhdistetyt.push(y.teksti);
+    localStorage.setItem(x, y ? y.arvo : k.tiedot[x]);
+  }
+  setTimeout(() => location.reload(), yhdistetyt.length ? 2500 : 300);
+  return `Luettu ${avaimet.length} kohdetta. ${yhdistetyt.length ? 'Yhdistetty: ' + yhdistetyt.join(', ') + '. ' : ''}Sivu latautuu uudelleen.`;
+}
+/** v73 (1.1.2027): kirjaukset yhdistetään, ei korvata. Ennen kotipuhelimen klooni hävitti venepuhelimeen kirjatut saaliit.
+ *  Palauttaa { arvo, teksti } tai null (avain korvataan, esim. asetukset). */
+function yhdistaKlooni(avain, tuotu) {
+  let b = null; try { b = JSON.parse(tuotu); } catch (e) { return null; }
+  if (avain === Saalis.LS) {
+    if (!Array.isArray(b)) return { arvo: JSON.stringify(kalaLista()), teksti: 'saaliit ennallaan' };
+    const r = Saalis.yhdista(kalaLista(), b);
+    return { arvo: JSON.stringify(r.lista), teksti: `saaliit ${r.lista.length} (uusia ${r.uusia})` };
+  }
+  const unioni = (omat, tuodut, tunnus) => {   // samalla tunnuksella kloonin rivi jää
+    const m = new Map(); for (const x of omat.concat(tuodut)) if (x) m.set(tunnus(x), x); return Array.from(m.values()); };
+  if (avain === 'mlt_reissut') {
+    const r = unioni(lue(avain) || [], Array.isArray(b) ? b : [], x => x.alku).sort((x, y) => x.alku - y.alku).slice(-200);
+    return { arvo: JSON.stringify(r), teksti: `reissut ${r.length}` };
+  }
+  if (avain === 'mlt_saaliit') {
+    const r = unioni(lueSaaliit(), Array.isArray(b) ? b : [], x => x.lat + ',' + x.lon);
+    return { arvo: JSON.stringify(r), teksti: `saalispisteet ${r.length}` };
+  }
+  if (avain === 'mlt_gpx') {
+    const r = unioni(lueGpx(), b && Array.isArray(b.p) ? b.p : [], x => KarttaMalli.gpxAvain(x.lat, x.lon, x.nimi));
+    return { arvo: JSON.stringify({ v: 1, p: r }), teksti: `GPX-pisteet ${r.length}` };
+  }
+  return null;
 }
 
 // ---------- v72: Kala kiinni ja saaliskirjanpito (saalis.js) ----------
@@ -3190,7 +3253,9 @@ $('jalkiPoista').addEventListener('click', () => {
   jalki = []; jalkiMuuttui = true; tallennaJalki(true);
   if (kartta) { kartta.jalki = jalki; kartta.piirra(); }
 });
-$('tallenna').addEventListener('click', () => { lueAsetukset(); piirraAsetukset(); piirra(); laskeMatalikot(); piirraMeriTila(); if (kartta) { kartta.askel = asetukset.lampoAskel; kartta.lohiVali = [asetukset.lohiMin, asetukset.lohiMax]; kartta.lohiReuna = asetukset.lohiReuna; kartta.jyrkka = jyrkkaRajat(); kartta.aaltoRajat = aaltoRajat(); piirraLohiRivi(); kartta.piirra(); } paivitaSillatKartalle(); paivita(); });
+$('tallenna').addEventListener('click', () => { const hylatyt = lueAsetukset();
+  $('asetusTila').textContent = hylatyt.length ? 'Tallennettu, mutta tyhjää tai kelvotonta arvoa ei otettu käyttöön. ' + hylatyt.join(' · ') : 'Tallennettu klo ' + klo(new Date()) + '.';   // v73
+  piirraAsetukset(); piirra(); laskeMatalikot(); piirraMeriTila(); if (kartta) { kartta.askel = asetukset.lampoAskel; kartta.lohiVali = [asetukset.lohiMin, asetukset.lohiMax]; kartta.lohiReuna = asetukset.lohiReuna; kartta.jyrkka = jyrkkaRajat(); kartta.aaltoRajat = aaltoRajat(); piirraLohiRivi(); kartta.piirra(); } paivitaSillatKartalle(); paivita(); });
 $('palauta').addEventListener('click', () => { asetukset = oletukset(); asetukset.asemat = [asetukset.asema1, asetukset.asema2]; tallennaLS('mlt_asetukset', asetukset); piirraAsetukset(); piirra(); });
 
 // ---------- Merisää (v30, Hannu 15.11.2026) ----------
@@ -3351,6 +3416,7 @@ function merisaaTiedot(tyyppi, kohdePiste) {
   let arvio = null;
   if (al.paluuikkuna) arvio = Malli.arvioi({ nyt, sijainti: tyyppi === 'meno' ? kohdePiste : sijainti, asetukset: paluuAsetukset(),
                                              havainnot: oma ? havaintoData : [], ennuste: oma ? ennusteData : [] });
+  if (oma && ennusteData.length) { const ika = ennusteHaettu ? (ms - ennusteHaettu) / 60000 : Infinity; if (ika > asetukset.ennusteVanhaH * 60) d.ennusteIka = ika; }   // v73
   else { const h = Malli.tuulihalytys({ nyt, asetukset, havainnot: oma ? havaintoData : [], ennuste: oma ? ennusteData : [] }); arvio = { ylitys: h.ylitys, ylitysSyy: h.ylitysSyy }; }
   if (arvio && arvio.ylitys) d.ylitys = { t: arvio.ylitys, syy: arvio.ylitysSyy };
   let satama = null, kohde = null;
@@ -3387,6 +3453,7 @@ function merisaaTiedot(tyyppi, kohdePiste) {
 }
 function merisaaTekstiksi(d) {
   let t = Reitti.merisaaTeksti(d);
+  if (d.ennusteIka) t = `Huomio: tuuliennuste on vanha${isFinite(d.ennusteIka) ? ', haettu ' + puheMin(Math.round(d.ennusteIka / 60) * 60) + ' sitten' : ''}. ` + t;   // v73
   const vp = varoitusPuhe(new Date());   // v62: IL:n merivaroitus ensin (voimassa tai alkaa 12 h sisällä)
   const st = window.Avoin ? salamaNyt(new Date()) : null;   // v63: salamat 30 km / 30 min
   const sp = st && st.lahin.km <= 30 && st.lahin.min <= 30 ? Avoin.salamaPuhe(st) : '';

@@ -313,11 +313,12 @@
   /** Lohen alamitta (cm) pisteessä alueella, jolla lohirajat (Ahvenanmaa pois: omat säännöt). */
   function alamitta(lat) { return lat >= ALAMITTA.lat ? ALAMITTA.pohjoinen : ALAMITTA.etela; }
   /** Vapaa-ajan lohisäännöt 2026, osa-alueet 29–31 [L SVK 2026, tietopohja L39]. pvm = Date. */
-  const LOHISAANNOT_VUOSI = 2026;
+  const LOHISAANNOT_VUOSI = 2027;
   function lohisaanto(sisalla, pvm) {
     const kk = pvm.getMonth() + 1, kesa = kk >= 5 && kk <= 8;
+    // v73 (1.1.2027): lohen kalastus loppuu päiväksi ensimmäiseen eväleikattuun myös 4 mpk:n ulkopuolella [L SVK 27.10.2026; neuvoston asiakirja 14874/26]
     const t = sisalla && kesa ? '2 lohta/vrk, rasvaevällisiä tai -eväleikattuja (1.5.–31.8.)'
-      : '1 rasvaeväleikattu lohi/vrk, rasvaevällinen heti takaisin' + (sisalla ? ', kalastus loppuu päiväksi ensimmäisen jälkeen' : '');
+      : '1 rasvaeväleikattu lohi/vrk, rasvaevällinen heti takaisin, lohen kalastus loppuu päiväksi ensimmäisen eväleikatun jälkeen';
     return t + (pvm.getFullYear() !== LOHISAANNOT_VUOSI ? ` (vuoden ${LOHISAANNOT_VUOSI} säännöt – tarkista kalastusrajoitus.fi)` : '');
   }
 

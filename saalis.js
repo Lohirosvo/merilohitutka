@@ -18,9 +18,10 @@
  * alaruutu (pienruutu) 9 osaa 10′ × 20′, numerointi pohjoisesta etelään ja lännestä itään (1 = luode, 9 = kaakko).
  * Että Omakala kysyy juuri tätä 5-merkkistä muotoa (esim. 56H25), ei ole tarkistettu [A] – teksti näyttää molemmat.
  *
- * LOHIKIINTIÖ [L SVK 2026, osa-alueet 29–31; kartta.js lohisaanto]: 4 mpk:n sisäpuolella 1.5.–31.8. 2 lohta/vrk
- * (rasvaevällinen tai -eväleikattu); muulloin ja ulkopuolella 1 rasvaeväleikattu/vrk, rasvaevällinen heti takaisin; sisäpuolella
- * kauden ulkopuolella kalastus loppuu päiväksi ensimmäisen jälkeen. Laskuri on YKSINKERTAISTETTU [A]: yhden kalastajan päivän
+ * LOHIKIINTIÖ [L SVK 27.10.2026 (vuosi 2027), osa-alueet 29–31; kartta.js lohisaanto]: 4 mpk:n sisäpuolella 1.5.–31.8. 2 lohta/vrk
+ * (rasvaevällinen tai -eväleikattu); muulloin ja ulkopuolella 1 rasvaeväleikattu/vrk, rasvaevällinen heti takaisin,
+ * ja lohen kalastus loppuu päiväksi ensimmäisen eväleikatun jälkeen (v73: myös 4 mpk:n ulkopuolella). SVK: loppuu, vaikka kalan
+ * vapauttaisi; neuvoston asiakirjassa 14874/26 loppuu, kun kala on otettu → vapautetusta tulee huomautus, ei "täynnä". Laskuri on YKSINKERTAISTETTU [A]: yhden kalastajan päivän
  * otetut lohet lasketaan yhteen vyöhykkeestä riippumatta, ja raja tulee nykyisestä paikasta. Virallinen tieto kalastusrajoitus.fi.
  */
 (function (root) {
@@ -66,6 +67,18 @@
     }
     if (kayttaja) r.taydennetty = (nyt || new Date()).toISOString();
     return r;
+  }
+  /** v73: kloonin rivit tämän puhelimen rivien joukkoon. Sama tunniste → myöhemmin täydennetty jää; muut rivit säilyvät. */
+  function yhdista(omat, tuodut) {
+    const m = new Map(), aika = r => Date.parse(r.taydennetty || '') || 0;
+    let uusia = 0;
+    for (const r of omat) m.set(r.id, r);
+    for (const r of tuodut || []) {
+      if (!r || r.id == null) continue;
+      const v = m.get(r.id);
+      if (!v) { m.set(r.id, r); uusia++; } else if (aika(r) > aika(v)) m.set(r.id, r);
+    }
+    return { lista: Array.from(m.values()).sort((a, b) => Date.parse(a.aika) - Date.parse(b.aika)), uusia };
   }
   function poista(lista, id) { const i = lista.findIndex(x => x.id === id); if (i >= 0) lista.splice(i, 1); return i >= 0; }
 
@@ -117,10 +130,12 @@
       raja = 2; taysi = otettu >= 2;
       teksti = `Lohia otettu tänään ${otettu}/2 (4 mpk:n sisäpuolella 1.5.–31.8., rasvaevällinen tai -eväleikattu)`;
     } else {
-      raja = 1; taysi = leikattuja + ehjia >= 1;
-      loppui = s === true && taysi;
+      raja = 1; taysi = otettu >= 1;   // v73: myös lohi, jolta rasvaevätieto puuttuu (ennen 1/1 ilman "täynnä")
+      loppui = taysi;
       teksti = `Lohia otettu tänään ${otettu}/1 (${s === true ? '4 mpk:n sisäpuolella kauden ulkopuolella' : s === false ? '4 mpk:n ulkopuolella' : 'puoli ei tiedossa'}: 1 rasvaeväleikattu)`
-        + (loppui ? ' – kalastus loppuu tältä päivältä' : taysi ? ' – kiintiö täynnä, lohet takaisin' : '');
+        + (loppui ? ' – kiintiö täynnä, lohen kalastus loppuu tältä päivältä' : '');
+      if (!taysi && lista.some(r => r.laji === 'lohi' && r.tulos === 'vapautettu' && r.rasvaeva === 'leikattu' && samaPaiva(new Date(r.aika), nyt)))
+        varoitukset.push('eväleikattu lohi vapautettu tänään: SVK:n ohjeen mukaan lohen kalastus loppuu tältä päivältä, jos kala oli mitallinen');
     }
     if (s === null) varoitukset.push('4 mpk:n puoli ei tiedossa (ei sijaintia tai rajalla) – raja tiukemman säännön mukaan');
     return { otettu, leikattuja, ehjia, raja, taysi, loppui, teksti, varoitukset };
@@ -229,7 +244,7 @@
     return '﻿' + [CSV_KENTAT.join(';')].concat(rivit).join('\r\n');
   }
 
-  const Saalis = { LS, LAJIT, TULOKSET, ILMOITETTAVAT, lue, tallenna, uusi, etsi, paivita, poista, icesRuutu, sisalla, rivinVaroitus, kiintio,
+  const Saalis = { LS, LAJIT, TULOKSET, ILMOITETTAVAT, lue, tallenna, uusi, etsi, paivita, poista, icesRuutu, sisalla, rivinVaroitus, kiintio, yhdista,
     ilmoitettava, puuttuu, omakalaTeksti, olot, lyhyt, havainnot, csv };
   if (typeof module !== 'undefined' && module.exports) module.exports = Saalis; else root.Saalis = Saalis;
 })(typeof window !== 'undefined' ? window : this);
