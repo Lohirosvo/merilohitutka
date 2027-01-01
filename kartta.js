@@ -1749,7 +1749,7 @@
       g.restore();
     }
 
-    /** v35: sillat. Kaari ja kansi; vihreä = vene mahtuu nyt, punainen = ei mahdu, harmaa = ei vedenkorkeutta.
+    /** v35: sillat. Kaari ja kansi; vihreä = vene mahtuu nyt, punainen = ei mahdu, harmaa = ei tuoretta vedenkorkeutta (v74).
      *  Nimi: "2,5 → 2,41 m" (merkitty → todellinen nyt). */
     _sillat() {
       const g = this.ctx, f = (x, d) => x.toFixed(d).replace('.', ',');
@@ -1762,7 +1762,7 @@
         g.strokeStyle = 'rgba(0,0,0,0.9)'; g.lineWidth = 6; muoto(); g.stroke();
         g.strokeStyle = vari; g.lineWidth = 3; muoto(); g.stroke();
         this._varaa(x - 13, y - 7, 26, 14);
-        const arvo = isFinite(s.alikulku) ? f(s.korkeus, 1) + ' → ' + f(s.alikulku, 2) + ' m' : f(s.korkeus, 1) + ' m';
+        const arvo = isFinite(s.alikulku) ? f(s.korkeus, 1) + ' → ' + (s.ennuste ? '~' : '') + f(s.alikulku, 2) + ' m' : f(s.korkeus, 1) + ' m';   // v74: ~ = ennusteesta
         const rivit = this.z >= 10.5 ? [s.nimi, arvo] : [arvo];
         this._nimi(rivit, [[x + 14, y + 4], [x + 14, y - 10], [x - 14, y + 20]], vari, 0.5, { font: 'bold 12px sans-serif' });
       }
@@ -1912,7 +1912,7 @@
       if (this.reitit.length || this.kohde) rivit.push([['Merisää', '#e9f1f7'], ['paluu', '#e9f1f7', '#ffffff'], ['meno', '#e9f1f7', '#ffd54a'],
         ['▲ suurin aalto', '#ff3c3c'], ['▲ jyrkin', '#b07cff']]);   // v30
       if (this.sillat.some(s => this._nakyvissa(s.lat, s.lon))) rivit.push([['Silta: alikulku → nyt', '#e9f1f7'], ['mahtuu', '#e9f1f7', SILTAVARIT.mahtuu],
-        ['ei mahdu', '#e9f1f7', SILTAVARIT.ei], ['ei vedenkorkeutta', '#e9f1f7', SILTAVARIT.tuntematon]]);   // v35
+        ['ei mahdu', '#e9f1f7', SILTAVARIT.ei], ['ei tuoretta mittausta (~ ennuste)', '#e9f1f7', SILTAVARIT.tuntematon]]);   // v35
       if (this.tasot.silakka) {   // v43, v50
         const r = this.silakkaFn ? this.silakkaFn(this.aika) : null;
         if (r && r.luokka) {

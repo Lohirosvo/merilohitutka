@@ -128,6 +128,13 @@
     return ed ? ed[kentta] : NaN;
   }
 
+  /* v74 (1.1.2027): ylitys haetaan tästä hetkestä eteenpäin. Ennen mukana oli myös edellinen tunti, joten "LÄHDE NYT" jäi
+     näkyviin jopa tunniksi sen jälkeen, kun ennusteen tuuli oli jo laskenut rajan alle. Nykyhetken arvo lasketaan tuntien väliltä. */
+  function ennusteNysta(rivit, nyt) {
+    const ennen = rivit.some(r => r.t <= nyt), jalkeen = rivit.filter(r => r.t > nyt);
+    return ennen ? [{ t: new Date(nyt.getTime()), ws: arvoHetkella(rivit, 'ws', nyt), wg: arvoHetkella(rivit, 'wg', nyt) }].concat(jalkeen) : jalkeen;
+  }
+
   /** Yhdistää kahden pisteen ennusteet: joka tunnille suurempi keskituuli ja suurempi puuska. */
   function yhdistaEnnusteet(a, b) {
     if (!a || !a.length) return b || [];
@@ -221,8 +228,9 @@
     // 3. Ennuste: milloin raja ylittyy
     const ennuste = (syote.ennuste || []).filter(r => r.t.getTime() >= nyt.getTime() - 3600000);
     if (ennuste.length) {
-      const tWs = ylitysHetki(ennuste, 'ws', a.rajaKeskituuli);
-      const tWg = ylitysHetki(ennuste, 'wg', a.rajaPuuska);
+      const nysta = ennusteNysta(ennuste, nyt);   // v74
+      const tWs = ylitysHetki(nysta, 'ws', a.rajaKeskituuli);
+      const tWg = ylitysHetki(nysta, 'wg', a.rajaPuuska);
       let t = null, syy = null;
       if (tWs && (!tWg || tWs <= tWg)) { t = tWs; syy = 'keskituuli ' + a.rajaKeskituuli + ' m/s'; }
       else if (tWg) { t = tWg; syy = 'puuska ' + a.rajaPuuska + ' m/s'; }
@@ -298,7 +306,8 @@
     }
     const ennuste = (syote.ennuste || []).filter(r => r.t.getTime() >= nyt.getTime() - 3600000);
     if (ennuste.length) {
-      const tWs = ylitysHetki(ennuste, 'ws', a.rajaKeskituuli), tWg = ylitysHetki(ennuste, 'wg', a.rajaPuuska);
+      const nysta = ennusteNysta(ennuste, nyt);   // v74
+      const tWs = ylitysHetki(nysta, 'ws', a.rajaKeskituuli), tWg = ylitysHetki(nysta, 'wg', a.rajaPuuska);
       let t = null, syy = null;
       if (tWs && (!tWg || tWs <= tWg)) { t = tWs; syy = 'keskituuli ' + a.rajaKeskituuli + ' m/s'; }
       else if (tWg) { t = tWg; syy = 'puuska ' + a.rajaPuuska + ' m/s'; }

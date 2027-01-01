@@ -574,12 +574,12 @@
 
 <script src="alueet.js?v=34"></script>
 <script src="havainnot.js?v=15"></script>
-<script src="malli.js?v=26"></script>
+<script src="malli.js?v=27"></script>
 <script src="avoindata.js?v=2"></script>
 <script src="fmi.js?v=17"></script>
 <script src="nopeus.js?v=20"></script>
-<script src="kartta.js?v=43"></script>
-<script src="sillat.js?v=2"></script>
+<script src="kartta.js?v=44"></script>
+<script src="sillat.js?v=3"></script>
 <script src="silakka.js?v=8"></script>
 <script src="ikaluokat.js?v=5"></script>
 <script src="reitti.js?v=9"></script>
@@ -2195,7 +2195,8 @@ function paivitaSillatKartalle() {
   if (!kartta || !window.Sillat) return;
   const nyt = new Date();
   kartta.sillat = Sillat.SILLAT.map(s => { const a = Sillat.arvio(s, vesiAsemalle(s.lat, s.lon), asetukset.veneKorkeus, asetukset.siltaVara, nyt);
-    return { lat: s.lat, lon: s.lon, nimi: s.nimi, korkeus: s.korkeus, alikulku: a.alikulku, tila: a.tila }; });
+    return { lat: s.lat, lon: s.lon, nimi: s.nimi, korkeus: s.korkeus, alikulku: a.alikulku, ennuste: a.lahde === 'ennuste',
+      tila: a.lahde === 'ennuste' && a.tila === 'mahtuu' ? 'tuntematon' : a.tila }; });   // v74: vihreä vain tuoreesta mittauksesta
   if (karttaAuki()) kartta.piirra();
 }
 let vesiAjastin = null;
@@ -2210,14 +2211,15 @@ function piirraVesi() {
   const el = $('vesiLaatikko'); if (!el || el.hidden || !window.Sillat) return;
   const m = vesiAsema(), v = vesi[m.fmisid] || {}, h = v.havainto;
   let html = `<div class="yla">🌊 ${m.nimi} `;
-  if (h && isFinite(h.n2000)) html += `<b>${cm(h.n2000)}</b></div>N2000 · klo ${klo(h.t)}`;   // keskivesi ⓘ-tiedossa
-  else if (h && isFinite(h.mw)) html += `<b>${cm(h.mw)}</b></div>keskivedestä klo ${klo(h.t)}, N2000 puuttuu`;
+  const vanha = h && Date.now() - h.t > Sillat.VESI_VANHA_MS ? ` <span style="color:#f2b33d">⚠ ${Malli.ikaTeksti((Date.now() - h.t) / 60000)} vanha</span>` : '';   // v74
+  if (h && isFinite(h.n2000)) html += `<b>${cm(h.n2000)}</b></div>N2000 · klo ${klo(h.t)}${vanha}`;   // keskivesi ⓘ-tiedossa
+  else if (h && isFinite(h.mw)) html += `<b>${cm(h.mw)}</b></div>keskivedestä klo ${klo(h.t)}${vanha}, N2000 puuttuu`;
   else html += '</div>' + (v.virheH ? 'ei havaintoa: ' + v.virheH.slice(0, 70) : v.haettuH ? 'ei havaintoa' : 'haetaan…');
   el.innerHTML = html + vesiKayra(v);
 }
 /** 12 h ennustekäyrä (N2000) ja havainto pisteenä. */
 function vesiKayra(v) {
-  const nyt = Date.now(), e = v.ennuste, h = v.havainto, sarja = e ? Sillat.jakso(e.sarja, nyt, 12) : [];
+  const nyt = Date.now(), e = v.ennuste, h = v.havainto && nyt - v.havainto.t <= Sillat.VESI_VANHA_MS ? v.havainto : null, sarja = e ? Sillat.jakso(e.sarja, nyt, 12) : [];
   if (sarja.length < 2) return '<div>ennuste 12 h: ' + (v.virheE ? 'ei saatu' : v.haettuE ? 'ei arvoja' : 'haetaan…') + '</div>';
   const W = 150, H = 50, x0 = 3, x1 = W - 3, y0 = 14, y1 = H - 13, TUNNIT = 12 * 3600e3;
   const arvot = sarja.map(r => r.n2000).concat(h && isFinite(h.n2000) ? [h.n2000] : []);
@@ -2268,9 +2270,12 @@ function siltaTeksti(lat, lon) {
       + (tN < kN - 1e-9 ? ', taulukon pienempi käytössä' : '');
   }
   if (isFinite(a.alikulku)) {
-    t += ` · meri nyt ${cm(a.vesi)} N2000 (${v.asema.nimi} klo ${klo(v.havainto.t)}) → todellinen ${luku(a.alikulku, 2)} m · ${tarve}: `
-      + (a.tila === 'mahtuu' ? `MAHTUU, väliä ${luku(a.ero, 2)} m` : `EI MAHDU, puuttuu ${luku(-a.ero, 2)} m`);
-  } else t += v.haettuH ? ` · meriveden korkeutta ei saatu (${v.asema.nimi}${v.virheH ? ': ' + v.virheH : ''}): todellista alikulkua ei voi laskea` : ` · meriveden korkeus haetaan (${v.asema.nimi})…`;
+    const enn = a.lahde === 'ennuste', mukaan = enn ? ' ENNUSTEEN MUKAAN' : '';   // v74
+    t += (enn ? ` · ⚠ meri ${cm(a.vesi)} N2000 on ennuste, ${isFinite(a.ikaMs) ? `mittaus on ${Malli.ikaTeksti(a.ikaMs / 60000)} vanha` : 'mittausta ei ole'} (${v.asema.nimi}) → alikulku noin ${luku(a.alikulku, 2)} m · ${tarve}: `
+        : ` · meri nyt ${cm(a.vesi)} N2000 (${v.asema.nimi} klo ${klo(v.havainto.t)}) → todellinen ${luku(a.alikulku, 2)} m · ${tarve}: `)
+      + (a.tila === 'mahtuu' ? `MAHTUU${mukaan}, väliä ${luku(a.ero, 2)} m` : `EI MAHDU${mukaan}, puuttuu ${luku(-a.ero, 2)} m`);
+  } else if (isFinite(a.ikaMs)) t += ` · ⚠ meriveden mittaus on ${Malli.ikaTeksti(a.ikaMs / 60000)} vanha eikä ennustetta ole (${v.asema.nimi}): todellista alikulkua ei voi laskea`;   // v74
+  else t += v.haettuH ? ` · meriveden korkeutta ei saatu (${v.asema.nimi}${v.virheH ? ': ' + v.virheH : ''}): todellista alikulkua ei voi laskea` : ` · meriveden korkeus haetaan (${v.asema.nimi})…`;
   if (a.pienin) {
     t += ` · 12 h ennusteella alin ${luku(a.pienin.m, 2)} m klo ${klo(a.pienin.t)}, ylin ${luku(a.suurin.m, 2)} m klo ${klo(a.suurin.t)}`;
     if (a.tila === 'mahtuu' && a.eiMahdu) t += ` – ⚠ ei mahdu klo ${klo(a.eiMahdu.t)} alkaen`;

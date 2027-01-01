@@ -165,11 +165,21 @@
     return (sarja || []).filter(r => r.t >= a - 60000 && r.t <= b + 60000);
   }
 
-  /** Sillan arvio: nyt (havainto) ja 12 h ennusteen pienin/suurin alikulku. */
+  /* v74 (1.1.2027): mittaus kelpaa nykyhetkeksi enintään 60 min. Ilman verkkoa aamun vedenkorkeus näytti "meri nyt" ja silta vihreää. */
+  const VESI_VANHA_MS = 60 * 60000;
+  /** Vedenkorkeus nyt: { v, lahde: 'havainto' | 'ennuste' | null, ikaMs } – vanhan mittauksen tilalla tämän hetken ennuste. */
+  function vesiNyt(vesi, nyt) {
+    const h = vesi && vesi.havainto, on = h && isFinite(h.n2000), ikaMs = on ? nyt - h.t : NaN;
+    if (on && ikaMs <= VESI_VANHA_MS) return { v: h.n2000, lahde: 'havainto', ikaMs };
+    const e = vesi && vesi.ennuste ? arvoHetkella(vesi.ennuste.sarja, nyt) : NaN;
+    return isFinite(e) ? { v: e, lahde: 'ennuste', ikaMs } : { v: NaN, lahde: null, ikaMs };
+  }
+
+  /** Sillan arvio: nyt (havainto, vanhan tilalla ennuste) ja 12 h ennusteen pienin/suurin alikulku. */
   function arvio(s, vesi, vene, vara, nyt) {
-    const v = vesi && vesi.havainto && isFinite(vesi.havainto.n2000) ? vesi.havainto.n2000 : NaN;
+    const vn = vesiNyt(vesi, nyt || new Date()), v = vn.v;
     const ak = alikulku(s, v);
-    const tulos = { silta: s, vesi: v, alikulku: ak, tila: tila(ak, vene, vara), ero: isFinite(ak) && isFinite(vene) ? ak - vene - (vara || 0) : NaN,
+    const tulos = { lahde: vn.lahde, ikaMs: vn.ikaMs, silta: s, vesi: v, alikulku: ak, tila: tila(ak, vene, vara), ero: isFinite(ak) && isFinite(vene) ? ak - vene - (vara || 0) : NaN,
       pienin: null, suurin: null };
     const ennS = vesi && vesi.ennuste ? jakso(vesi.ennuste.sarja, nyt || new Date(), 12) : [];
     tulos.eiMahdu = null;   // ennusteen ensimmäinen hetki, jolloin vene ei mahdu
@@ -190,7 +200,7 @@
   }
 
   const Sillat = { SILLAT, MAREOGRAFIT, VERTAUS, etaisyysKm, lahinMareografi, vertausN2000, alapinta, alikulku, tila, parametrit, sarjaksi,
-                   havainto, ennuste, arvoHetkella, jakso, arvio, lahinSilta };
+                   havainto, ennuste, arvoHetkella, jakso, arvio, vesiNyt, VESI_VANHA_MS, lahinSilta };
   if (typeof module !== 'undefined' && module.exports) module.exports = Sillat;
   else root.Sillat = Sillat;
 })(typeof window !== 'undefined' ? window : this);
