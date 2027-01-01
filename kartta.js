@@ -1912,7 +1912,7 @@
       if (this.reitit.length || this.kohde) rivit.push([['Merisää', '#e9f1f7'], ['paluu', '#e9f1f7', '#ffffff'], ['meno', '#e9f1f7', '#ffd54a'],
         ['▲ suurin aalto', '#ff3c3c'], ['▲ jyrkin', '#b07cff']]);   // v30
       if (this.sillat.some(s => this._nakyvissa(s.lat, s.lon))) rivit.push([['Silta: alikulku → nyt', '#e9f1f7'], ['mahtuu', '#e9f1f7', SILTAVARIT.mahtuu],
-        ['ei mahdu', '#e9f1f7', SILTAVARIT.ei], ['ei tuoretta mittausta (~ ennuste)', '#e9f1f7', SILTAVARIT.tuntematon]]);   // v35
+        ['ei mahdu', '#e9f1f7', SILTAVARIT.ei], ['ei mittausta', '#e9f1f7', SILTAVARIT.tuntematon]]);   // v35
       if (this.tasot.silakka) {   // v43, v50
         const r = this.silakkaFn ? this.silakkaFn(this.aika) : null;
         if (r && r.luokka) {
